@@ -4,6 +4,7 @@ import { Member, AppView, Transaction, Notice, BusinessUpdate, ContactMessage, A
 import { members as initialMembers, transactions as initialTransactions, notices as initialNotices, businesses as initialBusinesses, initialPolls } from './mockData';
 import { getForumSupport } from './geminiService';
 import { DigitalReceiptModal } from './DigitalReceiptModal';
+import { TransactionStatementPDFButton } from './TransactionStatementPDFButton';
 import { DecisionVoting } from './DecisionVoting';
 import { db as firestore, auth } from './firebase';
 import { 
@@ -18,7 +19,7 @@ import {
   orderBy,
   onSnapshot
 } from 'firebase/firestore';
-import { signInWithEmailAndPassword, sendPasswordResetEmail } from 'firebase/auth';
+import { signInWithEmailAndPassword, sendPasswordResetEmail, signOut } from 'firebase/auth';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
 import { usePushNotification } from './usePushNotification';
@@ -83,8 +84,49 @@ import {
   RotateCcw,
   BookOpen,
   Home,
-  LayoutGrid
+  LayoutGrid,
+  Download,
+  Upload,
+  Image as ImageIcon,
+  ZoomIn
 } from 'lucide-react';
+
+const AUTH_SESSION_KEY = 'aif_logged_in_user_v1';
+
+const loadSavedSession = (): Member | null => {
+  try {
+    const raw = localStorage.getItem(AUTH_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed.id === 'string' && parsed.id.trim() !== '') {
+      return parsed as Member;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+};
+
+const saveSession = (user: Member) => {
+  try {
+    const { password: _pwd, ...safeUser } = user;
+    try {
+      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify(safeUser));
+    } catch {
+      localStorage.setItem(AUTH_SESSION_KEY, JSON.stringify({ ...safeUser, avatar: '' }));
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+};
+
+const clearSavedSession = () => {
+  try {
+    localStorage.removeItem(AUTH_SESSION_KEY);
+  } catch {
+    // Ignore
+  }
+};
 
 const App: React.FC = () => {
   // Global States
@@ -97,7 +139,7 @@ const App: React.FC = () => {
   const [allDepositRequests, setAllDepositRequests] = useState<DepositRequest[]>([]);
   const [allMemberMessages, setAllMemberMessages] = useState<MemberMessage[]>([]);
   const [allPolls, setAllPolls] = useState<Poll[]>([]);
-  const [currentUser, setCurrentUser] = useState<Member | null>(null);
+  const [currentUser, setCurrentUser] = useState<Member | null>(() => loadSavedSession());
   const [view, setView] = useState<AppView>('dashboard');
   const [isLoading, setIsLoading] = useState(true);
   const [isSidebarOpen, setSidebarOpen] = useState(false);
@@ -127,7 +169,7 @@ const App: React.FC = () => {
   // Auth states
   const [loginId, setLoginId] = useState('');
   const [loginPass, setLoginPass] = useState('');
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(() => Boolean(loadSavedSession()));
   const [isLoggingIn, setIsLoggingIn] = useState(false);
   const [welcomePhase, setWelcomePhase] = useState<'splash' | 'fading' | 'login'>('splash');
 
@@ -189,7 +231,12 @@ const App: React.FC = () => {
   const [hadithCopied, setHadithCopied] = useState(false);
   const [showTransactionHistoryModal, setShowTransactionHistoryModal] = useState(false);
   const [transactionSearchQuery, setTransactionSearchQuery] = useState('');
+  const [depositScreenshot, setDepositScreenshot] = useState<string>('');
+  const [depositScreenshotName, setDepositScreenshotName] = useState<string>('');
+  const [copiedPaymentKey, setCopiedPaymentKey] = useState<string | null>(null);
+  const [previewImageModal, setPreviewImageModal] = useState<{ url: string; title: string; downloadName?: string } | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const depositScreenshotInputRef = useRef<HTMLInputElement>(null);
   const businessImageRef = useRef<HTMLInputElement>(null);
   const editBusinessImageRef = useRef<HTMLInputElement>(null);
 
@@ -538,6 +585,7 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
           avatar: '/AIF-logo2.png',
           role: 'admin'
         };
+        saveSession(adminUser);
         setCurrentUser(adminUser);
         setIsLoggedIn(true);
         setIsNoticePanelOpen(false);
@@ -569,6 +617,7 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
         alert('ভুল পাসওয়ার্ড!');
         return;
       }
+      saveSession(user);
       setCurrentUser(user);
       setIsLoggedIn(true);
       setIsNoticePanelOpen(false);
@@ -579,6 +628,24 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
       alert('ভুল সদস্য আইডি বা পাসওয়ার্ড!');
     }
   };
+
+  // Sync persisted member profile with live Firestore data
+  useEffect(() => {
+    if (!isLoggedIn || !currentUser || currentUser.role === 'admin' || allMembers.length === 0) return;
+    const latestMember = allMembers.find(m => m.id === currentUser.id);
+    if (latestMember) {
+      if (
+        latestMember.name !== currentUser.name ||
+        latestMember.avatar !== currentUser.avatar ||
+        latestMember.role !== currentUser.role ||
+        latestMember.totalSaved !== currentUser.totalSaved ||
+        latestMember.totalDue !== currentUser.totalDue
+      ) {
+        setCurrentUser(latestMember);
+        saveSession(latestMember);
+      }
+    }
+  }, [allMembers, isLoggedIn, currentUser]);
 
   const handleForgotPassword = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -614,6 +681,8 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
   };
 
   const handleLogout = () => {
+    clearSavedSession();
+    signOut(auth).catch(() => {});
     setCurrentUser(null);
     setIsLoggedIn(false);
     setWelcomePhase('login');
@@ -1005,6 +1074,78 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
     }
   };
 
+  const handleCopyPaymentNumber = async (key: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedPaymentKey(key);
+      setTimeout(() => {
+        setCopiedPaymentKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    } catch {
+      const textarea = document.createElement('textarea');
+      textarea.value = value;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopiedPaymentKey(key);
+      setTimeout(() => {
+        setCopiedPaymentKey((prev) => (prev === key ? null : prev));
+      }, 2000);
+    }
+  };
+
+  const handleDepositScreenshotChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    if (!file.type.startsWith('image/')) {
+      alert('অনুগ্রহ করে একটি সঠিক ছবি (JPG, PNG ইত্যাদি) নির্বাচন করুন।');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const dataUrl = event.target?.result as string;
+      if (!dataUrl) return;
+
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 900;
+        let width = img.width;
+        let height = img.height;
+
+        if (width > maxDim || height > maxDim) {
+          if (width >= height) {
+            height = Math.round((height * maxDim) / width);
+            width = maxDim;
+          } else {
+            width = Math.round((width * maxDim) / height);
+            height = maxDim;
+          }
+        }
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          const compressedDataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          setDepositScreenshot(compressedDataUrl);
+          setDepositScreenshotName(file.name);
+        } else {
+          setDepositScreenshot(dataUrl);
+          setDepositScreenshotName(file.name);
+        }
+      };
+      img.src = dataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
   const handleDepositSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (!activeMember) return;
@@ -1024,11 +1165,17 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
       trxId,
       paymentMethod,
       date: new Date().toLocaleDateString('bn-BD'),
-      status: 'pending'
+      status: 'pending',
+      ...(depositScreenshot ? { screenshotUrl: depositScreenshot } : {})
     };
 
     try {
       await setDoc(doc(firestore, 'deposit_requests', depositId), newRequest);
+      setDepositScreenshot('');
+      setDepositScreenshotName('');
+      if (depositScreenshotInputRef.current) {
+        depositScreenshotInputRef.current.value = '';
+      }
       alert('আপনার পেমেন্ট রিকোয়েস্টটি সফলভাবে পাঠানো হয়েছে। এডমিন যাচাই করে অ্যাপ্রুভ করবেন।');
       setView('dashboard');
     } catch (error) {
@@ -3420,20 +3567,118 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         <div className="lg:col-span-1 space-y-6">
           <div className={cardClass}>
-            <h3 className={`font-black text-lg mb-6 flex items-center gap-2 ${textPrimary}`}><Banknote size={20} className="text-emerald-600" /> পেমেন্ট মেথড</h3>
+            <h3 className={`font-black text-lg mb-5 flex items-center gap-2 ${textPrimary}`}><Banknote size={20} className="text-emerald-600" /> পেমেন্ট মেথড</h3>
             <div className="space-y-4 text-sm font-bold">
-              <div className="p-4 bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl border border-emerald-100 dark:border-emerald-800">
-                <div className="text-emerald-600 mb-1">বিকাশ (পার্সোনাল)</div>
-                <div className={textPrimary}>০১৭২৩৩৬২৩৭৬</div>
+              {/* বিকাশ + বাংলা QR কোড */}
+              <div className="p-4 bg-rose-50/70 dark:bg-rose-950/20 rounded-2xl border border-rose-200/80 dark:border-rose-800/50 space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-rose-600 dark:text-rose-400 font-black">বিকাশ (পার্সোনাল)</div>
+                    <div className={`text-base font-mono font-black tracking-wide mt-0.5 ${textPrimary}`}>01580911628</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPaymentNumber('bkash', '01580911628')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black transition-all active:scale-95 shrink-0 cursor-pointer ${
+                      copiedPaymentKey === 'bkash'
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                        : 'bg-white dark:bg-slate-800 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-700 hover:bg-rose-600 hover:text-white'
+                    }`}
+                  >
+                    {copiedPaymentKey === 'bkash' ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedPaymentKey === 'bkash' ? 'কপি হয়েছে' : 'কপি করুন'}</span>
+                  </button>
+                </div>
+
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px] font-black">
+                  <AlertCircle size={12} className="shrink-0" />
+                  <span>খরচ সহ দিতে হবে</span>
+                </div>
+
+                {/* ক্রপ করা বাংলা QR কোড */}
+                <div className="bg-white rounded-2xl p-3 border border-rose-100 shadow-sm text-center">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPreviewImageModal({
+                        url: '/bkash-bangla-qr.jpg',
+                        title: 'বিকাশ বাংলা QR কোড (01580911628)',
+                        downloadName: 'Al_Ittehad_Bkash_QR.jpg'
+                      })
+                    }
+                    className="group relative block mx-auto w-full max-w-[190px] overflow-hidden rounded-xl focus:outline-none cursor-pointer"
+                    title="বড় করে দেখতে ক্লিক করুন"
+                  >
+                    <img
+                      src="/bkash-bangla-qr.jpg"
+                      alt="বিকাশ বাংলা QR কোড - 01580911628"
+                      className="w-full h-auto object-contain rounded-xl transition-transform duration-300 group-hover:scale-[1.03]"
+                    />
+                    <span className="mt-1.5 inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 group-hover:text-rose-600">
+                      <ZoomIn size={11} /> বড় করে দেখুন
+                    </span>
+                  </button>
+                  <p className="text-[11px] text-slate-600 font-bold mt-1.5">
+                    বিকাশ বা ব্যাংক অ্যাপ দিয়ে স্ক্যান করে সেন্ড মানি করুন
+                  </p>
+                  <a
+                    href="/bkash-bangla-qr.jpg"
+                    download="Al_Ittehad_Bkash_QR.jpg"
+                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-black border border-rose-200 transition-colors"
+                  >
+                    <Download size={12} />
+                    <span>QR সেভ করুন</span>
+                  </a>
+                </div>
               </div>
-              <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-2xl border border-blue-100 dark:border-blue-800">
-                <div className="text-blue-600 mb-1">ব্যাংক একাউন্ট</div>
-                <div className={textPrimary}>২০৫০১০৯০২০৩২৮৮০০০</div>
-                <div className={`text-[10px] ${textSecondary}`}>ইসলামী ব্যাংক বাংলাদেশ</div>
+
+              {/* নগদ */}
+              <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-2xl border border-amber-200/80 dark:border-amber-800/50 space-y-2.5">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-amber-600 dark:text-amber-400 font-black">নগদ (পার্সোনাল)</div>
+                    <div className={`text-base font-mono font-black tracking-wide mt-0.5 ${textPrimary}`}>01723362376</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPaymentNumber('nagad', '01723362376')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black transition-all active:scale-95 shrink-0 cursor-pointer ${
+                      copiedPaymentKey === 'nagad'
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                        : 'bg-white dark:bg-slate-800 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-700 hover:bg-amber-600 hover:text-white'
+                    }`}
+                  >
+                    {copiedPaymentKey === 'nagad' ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedPaymentKey === 'nagad' ? 'কপি হয়েছে' : 'কপি করুন'}</span>
+                  </button>
+                </div>
+                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-100/90 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 text-[11px] font-black">
+                  <AlertCircle size={12} className="shrink-0" />
+                  <span>খরচ সহ দিতে হবে</span>
+                </div>
               </div>
-              <div className="p-4 bg-amber-50 dark:bg-amber-900/10 rounded-2xl border border-amber-100 dark:border-amber-800">
-                <div className="text-amber-600 mb-1">নগদ (পার্সোনাল)</div>
-                <div className={textPrimary}>০১৭২৩৩৬২৩৭৬</div>
+
+              {/* ব্যাংক একাউন্ট */}
+              <div className="p-4 bg-blue-50 dark:bg-blue-900/10 rounded-2xl border border-blue-200/80 dark:border-blue-800/50">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-blue-600 dark:text-blue-400 font-black">ব্যাংক একাউন্ট</div>
+                    <div className={`text-sm sm:text-base font-mono font-black tracking-wide mt-0.5 break-all ${textPrimary}`}>20501090203288000</div>
+                    <div className={`text-[11px] mt-0.5 ${textSecondary}`}>ইসলামী ব্যাংক বাংলাদেশ</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleCopyPaymentNumber('bank', '20501090203288000')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-black transition-all active:scale-95 shrink-0 cursor-pointer ${
+                      copiedPaymentKey === 'bank'
+                        ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
+                        : 'bg-white dark:bg-slate-800 text-blue-600 dark:text-blue-300 border border-blue-200 dark:border-blue-700 hover:bg-blue-600 hover:text-white'
+                    }`}
+                  >
+                    {copiedPaymentKey === 'bank' ? <Check size={13} /> : <Copy size={13} />}
+                    <span>{copiedPaymentKey === 'bank' ? 'কপি হয়েছে' : 'কপি করুন'}</span>
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -3442,8 +3687,10 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
              <div className="flex gap-4">
                 <AlertCircle className="text-amber-600 shrink-0" />
                 <div>
-                   <h4 className="font-black text-sm text-amber-900 dark:text-amber-400 mb-1">সতর্কতা</h4>
-                   <p className="text-[10px] leading-relaxed text-amber-800 dark:text-amber-500">টাকা পাঠানোর পর ট্রানজেকশন আইডি (Trx ID) অবশ্যই সংগ্রহ করে রাখুন। এটি ছাড়া আপনার সঞ্চয় গ্রহণ করা হবে না।</p>
+                   <h4 className="font-black text-sm text-amber-900 dark:text-amber-400 mb-1">সতর্কতা ও নির্দেশনা</h4>
+                   <p className="text-[11px] leading-relaxed text-amber-800 dark:text-amber-400">
+                     বিকাশ বা নগদে টাকা পাঠালে <strong>অবশ্যই ক্যাশআউট/সেন্ড মানি খরচ সহ</strong> পাঠাবেন। টাকা পাঠানোর পর ট্রানজেকশন আইডি (Trx ID) সংগ্রহ করে ফরমে লিখুন এবং চাইলে পেমেন্ট স্ক্রিনশট আপলোড করুন।
+                   </p>
                 </div>
              </div>
           </div>
@@ -3476,8 +3723,91 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                 </div>
               </div>
 
+              {/* Optional Payment Screenshot Upload */}
+              <div>
+                <label className={`block text-[10px] font-black uppercase mb-2 ${textSecondary}`}>
+                  পেমেন্ট স্ক্রিনশট আপলোড (ঐচ্ছিক)
+                </label>
+                <input
+                  ref={depositScreenshotInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleDepositScreenshotChange}
+                  className="hidden"
+                  id="deposit-screenshot-upload"
+                />
+
+                {!depositScreenshot ? (
+                  <label
+                    htmlFor="deposit-screenshot-upload"
+                    className="flex flex-col sm:flex-row items-center justify-center gap-3 p-4 rounded-2xl border-2 border-dashed border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 hover:border-emerald-500 hover:bg-emerald-50/40 dark:hover:bg-emerald-950/20 transition-all cursor-pointer text-center sm:text-left"
+                  >
+                    <div className="w-10 h-10 rounded-xl bg-emerald-100 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                      <Upload size={18} />
+                    </div>
+                    <div>
+                      <div className={`text-xs sm:text-sm font-black ${textPrimary}`}>
+                        পেমেন্টের স্ক্রিনশট যুক্ত করুন (ঐচ্ছিক)
+                      </div>
+                      <div className={`text-[11px] ${textSecondary}`}>
+                        এডমিনের দ্রুত যাচাইয়ের জন্য বিকাশ/নগদ/ব্যাংক রশিদের ছবি দিতে পারেন
+                      </div>
+                    </div>
+                  </label>
+                ) : (
+                  <div className="flex items-center justify-between gap-3 p-3 rounded-2xl border border-emerald-200 dark:border-emerald-800/50 bg-emerald-50/50 dark:bg-emerald-950/20">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setPreviewImageModal({
+                            url: depositScreenshot,
+                            title: 'আপলোডকৃত পেমেন্ট স্ক্রিনশট'
+                          })
+                        }
+                        className="relative w-14 h-14 rounded-xl overflow-hidden border border-emerald-300 dark:border-emerald-700 shrink-0 cursor-pointer group"
+                        title="বড় করে দেখুন"
+                      >
+                        <img
+                          src={depositScreenshot}
+                          alt="Payment Screenshot Preview"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 flex items-center justify-center text-white transition-opacity">
+                          <ZoomIn size={16} />
+                        </span>
+                      </button>
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-emerald-700 dark:text-emerald-400 flex items-center gap-1">
+                          <CheckCircle size={13} className="shrink-0" />
+                          <span>স্ক্রিনশট যুক্ত হয়েছে</span>
+                        </div>
+                        <div className={`text-[11px] truncate ${textSecondary}`}>
+                          {depositScreenshotName || 'payment-screenshot.jpg'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDepositScreenshot('');
+                        setDepositScreenshotName('');
+                        if (depositScreenshotInputRef.current) {
+                          depositScreenshotInputRef.current.value = '';
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/40 text-rose-600 dark:text-rose-400 text-xs font-black transition-colors shrink-0 cursor-pointer"
+                    >
+                      <X size={14} />
+                      <span>সরান</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <div className="pt-6 border-t border-slate-100 dark:border-slate-700">
-                <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-5 rounded-2xl shadow-xl transition-all active:scale-95 flex items-center justify-center gap-3">
+                <button type="submit" className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-black py-5 rounded-2xl shadow-xl transition-all active:scale-95 flex items-center justify-center gap-3 cursor-pointer">
                   <Send size={20} /> সঞ্চয় জমা দিন
                 </button>
               </div>
@@ -3488,7 +3818,7 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
             <h3 className={`font-black text-lg mb-6 flex items-center gap-2 ${textPrimary}`}><Clock size={20} className="text-emerald-600" /> বর্তমান রিকোয়েস্ট স্ট্যাটাস</h3>
             <div className="space-y-4">
                {allDepositRequests.filter(r => r.memberId === activeMember?.id).slice(0, 5).map(req => (
-                 <div key={req.id} className={`${cardClass} flex items-center justify-between py-4`}>
+                 <div key={req.id} className={`${cardClass} flex flex-wrap items-center justify-between gap-3 py-4`}>
                     <div className="flex items-center gap-4">
                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${req.status === 'approved' ? 'bg-emerald-100 text-emerald-600' : 'bg-amber-100 text-amber-600'}`}>
                           {req.status === 'approved' ? <CheckCircle size={20} /> : <Clock size={20} />}
@@ -3498,7 +3828,23 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                           <div className={`text-[10px] font-bold ${textSecondary}`}>{req.date} • {req.paymentMethod}</div>
                        </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      {req.screenshotUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewImageModal({
+                              url: req.screenshotUrl!,
+                              title: `পেমেন্ট স্ক্রিনশট (${req.trxId})`
+                            })
+                          }
+                          className="flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 rounded-xl text-[11px] font-bold transition-all cursor-pointer"
+                          title="আপলোডকৃত স্ক্রিনশট দেখুন"
+                        >
+                          <ImageIcon size={12} />
+                          <span>স্ক্রিনশট</span>
+                        </button>
+                      )}
                       <div className={`text-[10px] font-black uppercase px-3 py-1 rounded-full ${req.status === 'approved' ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white'}`}>
                         {req.status === 'approved' ? 'সফল হয়েছে' : 'পেন্ডিং'}
                       </div>
@@ -3506,7 +3852,7 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                         <button
                           type="button"
                           onClick={() => openReceiptForDeposit(req)}
-                          className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 dark:hover:bg-emerald-900/50 rounded-xl text-[11px] font-black border border-emerald-300 dark:border-emerald-700 transition-all shadow-sm active:scale-95"
+                          className="flex items-center gap-1.5 px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-400 dark:hover:bg-emerald-900/50 rounded-xl text-[11px] font-black border border-emerald-300 dark:border-emerald-700 transition-all shadow-sm active:scale-95 cursor-pointer"
                           title="ডিজিটাল মানি রিসিট ডাউনলোড ও হোয়াটসঅ্যাপে শেয়ার"
                         >
                           <FileText size={13} />
@@ -3564,8 +3910,26 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                     <div className={`text-[10px] font-black text-emerald-600`}>{req.fromNumber}</div>
                   </td>
                   <td className="py-6">
-                     <div className="bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-lg inline-block text-xs font-mono font-bold text-slate-600 dark:text-slate-300">
-                        {req.trxId}
+                     <div className="flex flex-wrap items-center gap-2">
+                       <div className="bg-slate-100 dark:bg-slate-800 px-3 py-1 rounded-lg inline-block text-xs font-mono font-bold text-slate-600 dark:text-slate-300">
+                          {req.trxId}
+                       </div>
+                       {req.screenshotUrl && (
+                         <button
+                           type="button"
+                           onClick={() =>
+                             setPreviewImageModal({
+                               url: req.screenshotUrl!,
+                               title: `${req.memberName} — পেমেন্ট স্ক্রিনশট (${req.trxId})`
+                             })
+                           }
+                           className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-900/60 text-[11px] font-black border border-blue-200 dark:border-blue-800 transition-colors cursor-pointer"
+                           title="পেমেন্ট স্ক্রিনশট দেখুন"
+                         >
+                           <ImageIcon size={12} />
+                           <span>স্ক্রিনশট দেখুন</span>
+                         </button>
+                       )}
                      </div>
                   </td>
                   <td className={`py-6 text-sm font-black text-right text-emerald-600`}>৳{req.amount.toLocaleString()}</td>
@@ -3626,7 +3990,23 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                   </td>
                   <td className="py-4">
                     <div className={`text-xs font-bold ${textPrimary}`}>{req.paymentMethod}</div>
-                    <div className="text-[10px] font-mono font-bold text-emerald-600">{req.trxId}</div>
+                    <div className="flex flex-wrap items-center gap-2 mt-0.5">
+                      <span className="text-[10px] font-mono font-bold text-emerald-600">{req.trxId}</span>
+                      {req.screenshotUrl && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPreviewImageModal({
+                              url: req.screenshotUrl!,
+                              title: `${req.memberName} — পেমেন্ট স্ক্রিনশট (${req.trxId})`
+                            })
+                          }
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        >
+                          <ImageIcon size={11} /> স্ক্রিনশট
+                        </button>
+                      )}
+                    </div>
                   </td>
                   <td className="py-4 text-sm font-black text-right text-emerald-600">
                     ৳{req.amount.toLocaleString()}
@@ -4562,7 +4942,11 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
+                <TransactionStatementPDFButton
+                  member={activeMember}
+                  transactions={userTransactions}
+                />
                 <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-black border border-emerald-200/60 dark:border-emerald-800/40">
                   <span>মোট {userTransactions.length}টি লেনদেন</span>
                 </span>
@@ -4699,6 +5083,56 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
                 type="button"
                 onClick={() => setShowTransactionHistoryModal(false)}
                 className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all ml-auto cursor-pointer"
+              >
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Image / Screenshot Lightbox Modal */}
+      {previewImageModal && (
+        <div className="fixed inset-0 z-[95] flex items-center justify-center p-4 backdrop-blur-md bg-black/75 font-kalpurush">
+          <div className="fixed inset-0" onClick={() => setPreviewImageModal(null)}></div>
+          <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-3xl shadow-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 z-10 animate-in zoom-in-95 duration-200">
+            <div className="flex items-center justify-between gap-3 pb-3 mb-3 border-b border-slate-100 dark:border-slate-800">
+              <h4 className={`text-sm sm:text-base font-black truncate ${textPrimary}`}>
+                {previewImageModal.title}
+              </h4>
+              <button
+                type="button"
+                onClick={() => setPreviewImageModal(null)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                title="বন্ধ করুন"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <div className="bg-slate-50 dark:bg-slate-950/60 rounded-2xl p-2 flex items-center justify-center max-h-[70vh] overflow-auto">
+              <img
+                src={previewImageModal.url}
+                alt={previewImageModal.title}
+                className="max-w-full max-h-[65vh] object-contain rounded-xl"
+              />
+            </div>
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              {previewImageModal.downloadName && (
+                <a
+                  href={previewImageModal.url}
+                  download={previewImageModal.downloadName}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black transition-all shadow-md"
+                >
+                  <Download size={14} />
+                  <span>ডাউনলোড করুন</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setPreviewImageModal(null)}
+                className="px-5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all cursor-pointer"
               >
                 বন্ধ করুন
               </button>

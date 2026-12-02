@@ -76,6 +76,7 @@ export interface DepositRequest {
   receiptNo?: string;
   approvedAt?: string;
   approvedBy?: string;
+  screenshotUrl?: string;
 }
 
 export interface MoneyReceiptData {
