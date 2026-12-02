@@ -73,7 +73,17 @@ import {
   Check,
   Share2,
   FileText,
-  Vote
+  Vote,
+  QrCode,
+  Sparkles,
+  BadgeCheck,
+  Quote,
+  Sunrise,
+  Sunset,
+  RotateCcw,
+  BookOpen,
+  Home,
+  LayoutGrid
 } from 'lucide-react';
 
 const App: React.FC = () => {
@@ -173,6 +183,12 @@ const App: React.FC = () => {
   const [customMessageBody, setCustomMessageBody] = useState('');
   const [isSendingMessage, setIsSendingMessage] = useState(false);
   const [copiedText, setCopiedText] = useState(false);
+  const [showMemberIdCardModal, setShowMemberIdCardModal] = useState(false);
+  const [copiedMemberId, setCopiedMemberId] = useState(false);
+  const [activeHadithIndex, setActiveHadithIndex] = useState<number | null>(null);
+  const [hadithCopied, setHadithCopied] = useState(false);
+  const [showTransactionHistoryModal, setShowTransactionHistoryModal] = useState(false);
+  const [transactionSearchQuery, setTransactionSearchQuery] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
   const businessImageRef = useRef<HTMLInputElement>(null);
   const editBusinessImageRef = useRef<HTMLInputElement>(null);
@@ -757,11 +773,14 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
     try {
       await setDoc(doc(firestore, 'transactions', txId), newTx);
       const memberRef = doc(firestore, 'members', showAddPaymentModal.member.id);
+      const currentDue = showAddPaymentModal.member.totalDue || 0;
+      const newTotalDue = Math.max(0, currentDue - amount);
       await updateDoc(memberRef, {
-        totalSaved: showAddPaymentModal.member.totalSaved + amount
+        totalSaved: (showAddPaymentModal.member.totalSaved || 0) + amount,
+        totalDue: newTotalDue
       });
       setShowAddPaymentModal(null);
-      alert('পেমেন্ট সফলভাবে যোগ করা হয়েছে।');
+      alert('পেমেন্ট সফলভাবে যোগ করা হয়েছে এবং বকেয়া থেকে স্বয়ংক্রিয়ভাবে মাইনাস করা হয়েছে।');
     } catch (error) {
       alert('পেমেন্ট যোগ করতে সমস্যা হয়েছে।');
     }
@@ -1088,12 +1107,15 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
       };
       await setDoc(doc(firestore, 'transactions', txId), newTx);
 
-      // 3. Update member's total savings
+      // 3. Update member's total savings and auto-deduct from totalDue
       const member = allMembers.find(m => m.id === request.memberId);
       if (member) {
         const memberRef = doc(firestore, 'members', member.id);
+        const currentDue = member.totalDue || 0;
+        const newTotalDue = Math.max(0, currentDue - request.amount);
         await updateDoc(memberRef, {
-          totalSaved: member.totalSaved + request.amount
+          totalSaved: (member.totalSaved || 0) + request.amount,
+          totalDue: newTotalDue
         });
       }
 
@@ -1411,64 +1433,373 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
     </div>
   );
 
-  const renderMemberDashboard = () => (
-    <div className="space-y-6 md:space-y-8 animate-in fade-in duration-700">
-      <div className={`${cardClass} border-none bg-gradient-to-br from-emerald-600 to-green-700 text-white p-6 md:p-8 relative overflow-hidden`}>
-        <div className="flex flex-col md:flex-row items-center gap-6 md:gap-10 relative z-10">
-          <div className="relative group cursor-pointer" onClick={() => setView('profile-settings')}>
-            <img src={activeMember?.avatar} className="w-24 h-24 md:w-36 md:h-36 rounded-2xl md:rounded-3xl object-cover border-4 border-white/20 shadow-2xl" />
-            <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-2xl md:rounded-3xl">
-              <Camera className="text-white w-8 h-8" />
+  const ISLAMIC_HADITH_QUOTES = [
+    {
+      arabic: "إِنَّ اللَّهَ تَعَالَى يُحِبُّ الْعَبْدَ الْمُحْتَرِفَ",
+      quote: "নিশ্চয়ই আল্লাহ তায়ালা সেই বান্দাকে ভালোবাসেন, যে হালাল উপার্জনে সচেষ্ট ও পরিশ্রমী।",
+      source: "আল-মু'জামুল আওসাত: ৮৬১৪, সিলসিলাতুস সাহীহাহ",
+      topic: "হালাল উপার্জন",
+    },
+    {
+      arabic: "التَّاجِرُ الصَّدُوقُ الأَمِينُ مَعَ النَّبِيِّينَ وَالصِّدِّيقِينَ وَالشُّهَدَاءِ",
+      quote: "বিশ্বস্ত ও সত্যবাদী ব্যবসায়ী কিয়ামতের দিন নবী, সত্যবাদী ও শহীদদের সঙ্গী হবেন।",
+      source: "জামে আত-তিরমিযী: ১২০৯, মিশকাত",
+      topic: "সততা ও আমানত",
+    },
+    {
+      arabic: "وَتَعَاوَنُوا عَلَى الْبِرِّ وَالتَّقْوَىٰ",
+      quote: "তোমরা একে অপরকে সৎকর্ম, কল্যাণ ও আল্লাহভীতির কাজে পারস্পরিক সহযোগিতা করো।",
+      source: "সূরা আল-মায়িদাহ: আয়াত ২",
+      topic: "পারস্পরিক সহযোগিতা",
+    },
+    {
+      arabic: "وَاللَّهُ فِي عَوْنِ الْعَبْدِ مَا كَانَ الْعَبْدُ فِي عَوْنِ أَخِيهِ",
+      quote: "বান্দা যতক্ষণ তার ভাইয়ের সাহায্যে রত থাকে, আল্লাহ তায়ালা ততক্ষণ তার সাহায্যে রত থাকেন।",
+      source: "সহীহ মুসলিম: ২৬৯৯",
+      topic: "ভ্রাতৃত্ব ও কল্যাণ",
+    },
+    {
+      arabic: "طَلَبُ كَسْبِ الْحَلَالِ فَرِيضَةٌ بَعْدَ الْفَرِيضَةِ",
+      quote: "ফরজ ইবাদতের পর হালাল রুজি অন্বেষণ করা মুসলিমের জন্য একটি আবশ্যকীয় ফরজ দায়িত্ব।",
+      source: "শুআবুল ঈমান: ৮৩৬৭, বায়হাকী",
+      topic: "হালাল রুজি",
+    },
+    {
+      arabic: "مَا نَقَصَتْ صَدَقَةٌ مِنْ مَالٍ",
+      quote: "সদকা ও সহযোগিতায় কখনোই সম্পদ হ্রাস পায় না, বরং আল্লাহ তাতে বরকত ও সমৃদ্ধি বৃদ্ধি করেন।",
+      source: "সহীহ মুসলিম: ২৫৮৮",
+      topic: "সদকা ও বরকত",
+    },
+    {
+      arabic: "خَيْرُ النَّاسِ أَنْفَعُهُمْ لِلنَّاسِ",
+      quote: "তোমাদের মধ্যে সর্বোত্তম মানুষ সে, যে অন্য মানুষের জন্য সর্বাধিক কল্যাণ ও উপকার বয়ে আনে।",
+      source: "আল-মু'জামুল আওসাত: ৫৭৮৭",
+      topic: "মানবকল্যাণ",
+    },
+    {
+      arabic: "مَا عَالَ مَنِ اقْتَصَدَ",
+      quote: "যে ব্যক্তি মিতব্যয়ী হয় এবং অপচয় পরিহার করে, সে কখনো নিঃস্ব বা অভাবগ্রস্ত হয় না।",
+      source: "মুসনাদে আহমাদ: ৪২৬৯",
+      topic: "মিতব্যয়িতা ও সঞ্চয়",
+    },
+    {
+      arabic: "وَالَّذِينَ هُمْ لِأَمَانَاتِهِمْ وَعَهْدِهِمْ رَاعُونَ",
+      quote: "আর সফলকাম মুমিন তো তারাই, যারা নিজেদের আমানত ও প্রতিশ্রুতির পূর্ণ হেফাজত করে।",
+      source: "সূরা আল-মুমিনূন: আয়াত ৮",
+      topic: "আমানতদারী",
+    },
+    {
+      arabic: "إِنَّ اللَّهَ يُحِبُّ إِذَا عَمِلَ أَحَدُكُمْ عَمَلًا أَنْ يُتْقِنَهُ",
+      quote: "নিশ্চয়ই আল্লাহ পছন্দ করেন যখন তোমাদের কেউ কোনো কাজ করে, তা যেন সে অত্যন্ত যত্ন ও নিপুণতার সাথে সম্পাদন করে।",
+      source: "শুআবুল ঈমান: ৪৯২৯",
+      topic: "উত্তম কর্ম",
+    }
+  ];
+
+  const renderMemberDashboard = () => {
+    // Determine time-of-day greeting & icon
+    const hour = new Date().getHours();
+    let timeGreeting = 'শুভ সকাল';
+    let TimeIcon = Sunrise;
+    let timeColorClass = 'text-amber-500 dark:text-amber-400';
+    let timeBadgeClass = 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20';
+
+    if (hour >= 4 && hour < 12) {
+      timeGreeting = 'শুভ সকাল';
+      TimeIcon = Sunrise;
+      timeColorClass = 'text-amber-500 dark:text-amber-400';
+      timeBadgeClass = 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20';
+    } else if (hour >= 12 && hour < 15) {
+      timeGreeting = 'শুভ দুপুর';
+      TimeIcon = Sun;
+      timeColorClass = 'text-amber-600 dark:text-amber-400';
+      timeBadgeClass = 'bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/20';
+    } else if (hour >= 15 && hour < 18) {
+      timeGreeting = 'শুভ বিকেল';
+      TimeIcon = Sunset;
+      timeColorClass = 'text-orange-500 dark:text-orange-400';
+      timeBadgeClass = 'bg-orange-500/10 text-orange-700 dark:text-orange-300 border-orange-500/20';
+    } else if (hour >= 18 && hour < 20) {
+      timeGreeting = 'শুভ সন্ধ্যা';
+      TimeIcon = Sunset;
+      timeColorClass = 'text-indigo-500 dark:text-indigo-400';
+      timeBadgeClass = 'bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 border-indigo-500/20';
+    } else {
+      timeGreeting = 'শুভ রাত্রি';
+      TimeIcon = Moon;
+      timeColorClass = 'text-teal-400 dark:text-teal-300';
+      timeBadgeClass = 'bg-teal-500/10 text-teal-700 dark:text-teal-300 border-teal-500/20';
+    }
+
+    const rawMemberName = (activeMember?.name || currentUser?.name || 'সম্মানিত সদস্য').trim();
+    const formattedGreetingName = rawMemberName.replace(/\s*ভাই$/g, '');
+
+    const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000);
+    const defaultHadithIndex = Math.abs(dayOfYear) % ISLAMIC_HADITH_QUOTES.length;
+    const currentHadith = ISLAMIC_HADITH_QUOTES[activeHadithIndex !== null ? activeHadithIndex : defaultHadithIndex];
+
+    const todayDateFormatted = new Intl.DateTimeFormat('bn-BD', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric'
+    }).format(new Date());
+
+    const handleCycleHadith = () => {
+      const cur = activeHadithIndex !== null ? activeHadithIndex : defaultHadithIndex;
+      setActiveHadithIndex((cur + 1) % ISLAMIC_HADITH_QUOTES.length);
+    };
+
+    const handleCopyQuote = () => {
+      const textToCopy = `"${currentHadith.quote}"\n— [${currentHadith.source}]\nআল ইত্তেহাদ ফোরাম`;
+      navigator.clipboard.writeText(textToCopy);
+      setHadithCopied(true);
+      setTimeout(() => setHadithCopied(false), 2000);
+    };
+
+    return (
+      <div className="space-y-6 md:space-y-8 animate-in fade-in duration-700">
+        {/* Compact Personalized Welcome Greeting Banner */}
+        <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-gradient-to-br from-white via-emerald-50/40 to-teal-50/30 dark:from-slate-900 dark:via-emerald-950/20 dark:to-slate-900 border border-emerald-200/80 dark:border-emerald-800/50 px-4 py-3.5 sm:px-6 sm:py-4 shadow-sm transition-all">
+          <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[11px] font-bold shadow-2xs ${timeBadgeClass}`}>
+                  <TimeIcon size={12} className={timeColorClass} />
+                  <span>{timeGreeting}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-semibold">
+                  <Sparkles size={11} className="text-emerald-500" />
+                  <span>দৈনিক ইসলামিক অভিবাদন</span>
+                </span>
+              </div>
+              <h2 className="text-base sm:text-lg md:text-xl font-black text-slate-900 dark:text-white leading-snug font-kalpurush">
+                আসসালামু আলাইকুম,{' '}
+                <span className="text-emerald-600 dark:text-emerald-400 underline decoration-emerald-300/60 dark:decoration-emerald-700/60 decoration-wavy decoration-1 underline-offset-4">
+                  {formattedGreetingName}
+                </span>{' '}
+                <span className="text-slate-400 dark:text-slate-600 font-light">—</span>{' '}
+                <span className="text-emerald-700 dark:text-emerald-300">{timeGreeting}</span>
+              </h2>
+              <p className="text-[11px] sm:text-xs text-slate-600 dark:text-slate-400 font-medium">
+                আল ইত্তেহাদ ফোরাম মেম্বার পোর্টালে স্বাগতম। আপনার দিনটি বরকত, হালাল রিজিক ও কল্যাণময় হোক।
+              </p>
+            </div>
+
+            {/* Date Badge */}
+            <div className="self-start sm:self-center flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-800/90 border border-slate-200/90 dark:border-slate-700/80 text-slate-700 dark:text-slate-200 text-[11px] sm:text-xs font-bold shadow-xs shrink-0">
+              <Calendar size={13} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span className="whitespace-nowrap">{todayDateFormatted}</span>
             </div>
           </div>
-          <div className="text-center md:text-left flex-1">
-            <div className="bg-white/20 px-3 py-1 rounded-full text-[10px] font-black inline-block mb-2 md:mb-3 uppercase tracking-widest">ID: {activeMember?.id}</div>
-            <h2 className="text-2xl md:text-4xl font-black mb-1">{activeMember?.name}</h2>
-            <p className="opacity-90 flex items-center justify-center md:justify-start gap-2 text-sm"><Calendar size={14} /> জয়েনিং: {activeMember?.joiningDate}</p>
+        </div>
+
+        {/* Premium Digital Smart Membership Card (উক্তির উপরে ও বকেয়া সহ) */}
+        <div className="relative overflow-hidden rounded-[28px] sm:rounded-[36px] bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 text-white p-5 sm:p-7 md:p-9 shadow-2xl border border-emerald-400/30 font-kalpurush">
+        {/* Luxury Background Sheen & Islamic Subtle Grid */}
+        <div className="absolute top-0 right-0 -mr-24 -mt-24 w-96 h-96 rounded-full bg-emerald-500/15 blur-3xl pointer-events-none"></div>
+        <div className="absolute bottom-0 left-0 -ml-24 -mb-24 w-80 h-80 rounded-full bg-amber-400/10 blur-3xl pointer-events-none"></div>
+        <div className="absolute inset-0 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:20px_20px] opacity-[0.03] pointer-events-none"></div>
+
+        <div className="relative z-10 flex flex-col gap-5 sm:gap-6">
+          {/* Card Top Branding & Live Verified Badge */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/15">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-amber-400 to-amber-600 text-slate-950 flex items-center justify-center font-black shadow-lg shadow-amber-500/20">
+                <Sparkles size={18} />
+              </div>
+              <div>
+                <div className="text-xs sm:text-sm font-black tracking-wide text-emerald-200">
+                  আল ইত্তেহাদ ফোরাম
+                </div>
+                <div className="text-[10px] text-emerald-100/70 font-semibold tracking-wider uppercase">
+                  স্মার্ট ডিজিটাল প্লাটফর্ম
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/20 backdrop-blur-md border border-emerald-400/40 text-emerald-300 text-xs font-black shadow-sm">
+                <BadgeCheck size={15} className="text-emerald-400" />
+                <span>সক্রিয় সদস্য (ভেরিফাইড)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowMemberIdCardModal(true)}
+                className="px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 backdrop-blur-md border border-white/20 text-white text-xs font-bold flex items-center gap-1.5 transition-all active:scale-95 shadow-sm"
+                title="ডিজিটাল আইডি কার্ড ও QR কোড প্রিভিউ"
+              >
+                <QrCode size={14} className="text-amber-300" />
+                <span className="hidden sm:inline">স্মার্ট QR কার্ড</span>
+              </button>
+            </div>
           </div>
-          <div className="flex gap-3 md:gap-4 w-full md:w-auto">
-            <div className="flex-1 md:flex-none bg-white/10 p-4 md:p-6 rounded-2xl md:rounded-[32px] text-center border border-white/10">
-              <div className="text-[10px] opacity-60 uppercase font-black mb-1">মোট সঞ্চয়</div>
-              <div className="text-xl md:text-2xl font-black">৳{activeMember?.totalSaved.toLocaleString()}</div>
+
+          {/* Card Middle: Profile, EMV Chip Graphic & Member Details */}
+          <div className="flex flex-col lg:flex-row items-center lg:items-start justify-between gap-6">
+            <div className="flex flex-col sm:flex-row items-center gap-4 sm:gap-6 text-center sm:text-left">
+              {/* Member Photo with Luxury Metallic Ring */}
+              <div className="relative group cursor-pointer shrink-0" onClick={() => setView('profile-settings')}>
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl sm:rounded-3xl p-1 bg-gradient-to-tr from-amber-400 via-emerald-400 to-teal-300 shadow-xl">
+                  <img src={activeMember?.avatar} className="w-full h-full rounded-[14px] sm:rounded-[20px] object-cover bg-slate-900" />
+                </div>
+                <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-2xl sm:rounded-3xl">
+                  <Camera className="text-white w-7 h-7" />
+                </div>
+              </div>
+
+              {/* Name, ID, EMV Chip & Details */}
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
+                  <span className="bg-amber-400/20 text-amber-300 border border-amber-400/30 font-mono text-xs font-black px-3 py-1 rounded-xl uppercase tracking-wider flex items-center gap-1.5 shadow-sm">
+                    <span>ID: {activeMember?.id}</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (activeMember?.id) {
+                          navigator.clipboard.writeText(activeMember.id);
+                          setCopiedMemberId(true);
+                          setTimeout(() => setCopiedMemberId(false), 2000);
+                        }
+                      }}
+                      className="hover:text-white transition-colors"
+                      title="আইডি কপি করুন"
+                    >
+                      {copiedMemberId ? <Check size={12} className="text-emerald-400" /> : <Copy size={12} />}
+                    </button>
+                  </span>
+
+                  {/* Metallic EMV Chip Graphic */}
+                  <div className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-gradient-to-r from-amber-200 to-amber-400 text-slate-950 text-[10px] font-black shadow-sm">
+                    <CreditCard size={12} />
+                    <span>SMART ID</span>
+                  </div>
+                </div>
+
+                <h2 className="text-2xl sm:text-3xl lg:text-4xl font-black text-white tracking-tight leading-snug">
+                  {activeMember?.name}
+                </h2>
+
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-3 sm:gap-4 text-xs text-emerald-100/80">
+                  <span className="flex items-center gap-1">
+                    <Calendar size={13} className="text-emerald-400" />
+                    যোগদান: {activeMember?.joiningDate}
+                  </span>
+                  {activeMember?.phone && (
+                    <span className="flex items-center gap-1 font-mono">
+                      <Phone size={13} className="text-emerald-400" />
+                      {activeMember.phone}
+                    </span>
+                  )}
+                </div>
+              </div>
             </div>
-            <div className="flex-1 md:flex-none bg-white/10 p-4 md:p-6 rounded-2xl md:rounded-[32px] text-center border border-white/10">
-              <div className="text-[10px] opacity-60 uppercase font-black mb-1">লভ্যাংশ</div>
-              <div className="text-xl md:text-2xl font-black">৳{activeMember?.profitShare.toLocaleString()}</div>
+
+            {/* Balances Ribbon on Card: মোট সঞ্চয়, লভ্যাংশ, মাসিক সঞ্চয় হার ও মোট বকেয়া */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-3 w-full lg:w-auto shrink-0">
+              <div className="bg-white/10 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl border border-white/15 text-center min-w-[120px]">
+                <div className="text-[10px] text-emerald-200 uppercase font-black mb-1">মোট সঞ্চয় জমা</div>
+                <div className="text-lg sm:text-2xl font-black text-white">৳{activeMember?.totalSaved.toLocaleString()}</div>
+              </div>
+
+              <div className="bg-white/10 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl border border-white/15 text-center min-w-[120px]">
+                <div className="text-[10px] text-amber-200 uppercase font-black mb-1">লভ্যাংশ অংশ</div>
+                <div className="text-lg sm:text-2xl font-black text-amber-300">৳{activeMember?.profitShare.toLocaleString()}</div>
+              </div>
+
+              <div className="bg-white/10 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl border border-white/15 text-center min-w-[120px]">
+                <div className="text-[10px] text-emerald-200 uppercase font-black mb-1">মাসিক সঞ্চয় হার</div>
+                <div className="text-lg sm:text-2xl font-black text-white">৳{activeMember?.monthlySavings.toLocaleString()}</div>
+              </div>
+
+              <div className="bg-rose-500/15 backdrop-blur-md p-3.5 sm:p-4 rounded-2xl border border-rose-400/30 text-center min-w-[120px]">
+                <div className="text-[10px] text-rose-200 uppercase font-black mb-1">মোট বকেয়া</div>
+                <div className="text-lg sm:text-2xl font-black text-rose-300">৳{activeMember?.totalDue.toLocaleString()}</div>
+              </div>
             </div>
+          </div>
+
+          {/* Card Bottom Strip */}
+          <div className="pt-3 sm:pt-4 border-t border-white/15 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-emerald-100/90">
+            <div className="flex items-center gap-2 text-center sm:text-left text-[11px] sm:text-xs">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span>আল ইত্তেহাদ ফোরাম অনুমোদিত পরিচয়পত্র ও ডিজিটাল সদস্যপদ</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setShowMemberIdCardModal(true)}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs shadow-lg active:scale-95 transition-all"
+            >
+              <QrCode size={14} />
+              <span>আইডি কার্ড ও QR কোড দেখুন</span>
+            </button>
           </div>
         </div>
       </div>
-      
-      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6 md:gap-8">
-        <div className={`lg:col-span-3 ${cardClass} p-6 md:p-8`}>
-          <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-6">
-            <h3 className={`font-black text-lg md:text-xl flex items-center gap-2 ${textPrimary}`}><Wallet size={20} className="text-emerald-600" /> আর্থিক স্থিতি</h3>
-            <button 
-              onClick={() => setView('deposit')}
-              className="bg-emerald-600 hover:bg-emerald-700 text-white px-6 py-3 rounded-2xl font-black text-xs md:text-sm shadow-xl flex items-center gap-2 active:scale-95 transition-all"
-            >
-              <Coins size={18} /> সঞ্চয় জমা দিন
-            </button>
+
+      {/* ইসলামিক অনুপ্রেরণামূলক হাদিস ও উক্তি কার্ড (স্মার্ট কার্ডের নিচে) */}
+      <div className="relative overflow-hidden rounded-[24px] sm:rounded-[32px] bg-gradient-to-br from-white via-emerald-50/40 to-teal-50/30 dark:from-slate-900 dark:via-emerald-950/25 dark:to-slate-900 border border-emerald-200/80 dark:border-emerald-800/50 p-4 sm:p-6 shadow-sm transition-all">
+        <div className="relative overflow-hidden rounded-2xl sm:rounded-3xl bg-emerald-500/[0.07] dark:bg-emerald-950/40 border border-emerald-300/50 dark:border-emerald-700/50 p-4 sm:p-5 md:p-6 transition-all">
+          {/* Giant Watermark Quote Icon */}
+          <div className="absolute -right-3 -bottom-4 text-emerald-500/10 dark:text-emerald-400/10 pointer-events-none select-none">
+            <Quote size={96} />
           </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 md:gap-6">
-            <div className="p-5 md:p-6 bg-slate-50 dark:bg-slate-700/50 rounded-2xl md:rounded-3xl">
-              <div className="text-[10px] opacity-50 uppercase font-black mb-1">মাসিক সঞ্চয় হার</div>
-              <div className={`text-2xl md:text-3xl font-black ${textPrimary}`}>৳{activeMember?.monthlySavings.toLocaleString()}</div>
+
+          {/* Hadith Header Meta: Topic, অন্য উক্তি & কপি করুন on a Single Line */}
+          <div className="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-emerald-200/60 dark:border-emerald-800/40">
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-bold shadow-2xs shrink-0">
+              <BookOpen size={13} className="shrink-0" />
+              <span>{currentHadith.topic}</span>
             </div>
-            <div className="p-5 md:p-6 bg-rose-50 dark:bg-rose-900/10 rounded-2xl md:rounded-3xl">
-              <div className="text-[10px] text-rose-400 uppercase font-black mb-1">মোট বকেয়া</div>
-              <div className="text-2xl md:text-3xl font-black text-rose-600">৳{activeMember?.totalDue.toLocaleString()}</div>
-            </div>
-            <div className="p-5 md:p-6 bg-emerald-50 dark:bg-emerald-900/10 rounded-2xl md:rounded-3xl">
-              <div className="text-[10px] text-emerald-500 uppercase font-black mb-1">স্ট্যাটাস</div>
-              <div className="text-xl md:text-2xl font-black text-emerald-600 uppercase">সক্রিয়</div>
+
+            <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleCycleHadith}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white/90 dark:bg-slate-800/90 hover:bg-emerald-50 dark:hover:bg-slate-700/80 border border-emerald-200/80 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold transition-all active:scale-95 shadow-2xs cursor-pointer"
+                title="পরবর্তী হাদিস বা উক্তি দেখুন"
+              >
+                <RotateCcw size={13} className="text-emerald-600 dark:text-emerald-400" />
+                <span>অন্য উক্তি</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyQuote}
+                className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-all active:scale-95 shadow-2xs cursor-pointer"
+                title="উক্তিটি কপি করুন"
+              >
+                {hadithCopied ? (
+                  <>
+                    <Check size={13} className="text-emerald-200" />
+                    <span>কপি হয়েছে</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy size={13} />
+                    <span>কপি করুন</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
-        </div>
-        <div className={`${cardClass} lg:col-span-1 flex flex-col items-center justify-center text-center p-6 md:p-8`}>
-          <MessageSquare className="text-emerald-600 w-8 h-8 md:w-10 md:h-10 mb-4" />
-          <h4 className={`font-black mb-3 ${textPrimary}`}>ডিজিটাল সহায়তা</h4>
-          <button onClick={() => setIsChatOpen(true)} className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 md:py-4 rounded-xl md:rounded-2xl shadow-lg transition-all active:scale-95">এআই চ্যাট শুরু</button>
+
+          {/* Arabic Text */}
+          <div className="text-center font-serif text-sm sm:text-base text-emerald-900/90 dark:text-emerald-200/90 leading-relaxed tracking-wide select-all py-1">
+            {currentHadith.arabic}
+          </div>
+
+          {/* Bangla Translation / Quote */}
+          <blockquote className="text-center text-base sm:text-lg md:text-xl font-bold text-slate-800 dark:text-emerald-50 leading-relaxed font-kalpurush px-2 sm:px-6 py-2">
+            “{currentHadith.quote}”
+          </blockquote>
+
+          {/* Authentic Source Reference */}
+          <div className="flex items-center justify-center gap-2 mt-2 pt-2 border-t border-emerald-200/40 dark:border-emerald-800/30 text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-300">
+            <Sparkles size={14} className="text-amber-500 shrink-0" />
+            <span>সূত্র: {currentHadith.source}</span>
+          </div>
         </div>
       </div>
 
@@ -1595,61 +1926,81 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
         );
       })()}
 
-      <div className={cardClass}>
-        <div className="flex justify-between items-center mb-8">
-          <h3 className={`font-black text-xl flex items-center gap-2 ${textPrimary}`}><History size={20} className="text-emerald-600" /> লেনদেন ইতিহাস</h3>
+      {/* বিকাশ / নগদ স্টাইল কুইক সার্ভিস আইকন বার */}
+      <div className={`${cardClass} p-4 sm:p-6 font-kalpurush`}>
+        <div className="flex items-center justify-between pb-3.5 mb-4 border-b border-slate-100 dark:border-slate-800">
+          <div className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+            <h3 className={`text-sm sm:text-base font-black ${textPrimary} tracking-tight`}>
+              কুইক সার্ভিস
+            </h3>
+          </div>
+          <span className="text-[11px] font-bold text-slate-400">
+            প্রয়োজনীয় সেবা
+          </span>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead>
-              <tr className="border-b border-slate-100 dark:border-slate-700">
-                <th className="pb-4 text-[10px] uppercase font-black text-slate-400">তারিখ</th>
-                <th className="pb-4 text-[10px] uppercase font-black text-slate-400">বিবরণ</th>
-                <th className="pb-4 text-[10px] uppercase font-black text-slate-400 text-right">পরিমাণ</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-50 dark:divide-slate-700/50">
-              {userTransactions.map(t => (
-                <tr key={t.id}>
-                  <td className={`py-4 text-sm font-medium ${textSecondary}`}>{t.date}</td>
-                  <td className={`py-4 text-sm font-bold ${textPrimary}`}>
-                    <div>{t.description}</div>
-                    {t.type === 'deposit' && (
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        {t.receiptNo && (
-                          <div className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/50">
-                            <span>রশিদ নং:</span>
-                            <span>{t.receiptNo}</span>
-                          </div>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => openReceiptForTransaction(t)}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-400 dark:hover:bg-emerald-900/50 px-2 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-700 transition-colors"
-                          title="মানি রিসিট ডাউনলোড ও হোয়াটসঅ্যাপে শেয়ার"
-                        >
-                          <FileText size={12} />
-                          <span>রসিদ</span>
-                        </button>
-                      </div>
-                    )}
-                  </td>
-                  <td className={`py-4 text-sm font-black text-right ${t.type === 'deposit' ? 'text-emerald-600' : 'text-blue-600'}`}>
-                    ৳{t.amount.toLocaleString()}
-                  </td>
-                </tr>
-              ))}
-              {userTransactions.length === 0 && (
-                <tr>
-                  <td colSpan={3} className="py-12 text-center text-slate-400 font-bold uppercase">কোনো লেনদেন রেকর্ড নেই</td>
-                </tr>
+
+        <div className="grid grid-cols-3 gap-2 sm:gap-6 text-center">
+          {/* ১. লেনদেন ইতিহাস */}
+          <button
+            type="button"
+            onClick={() => setShowTransactionHistoryModal(true)}
+            className="group flex flex-col items-center justify-center p-2 sm:p-4 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all active:scale-95 cursor-pointer"
+          >
+            <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-emerald-600 to-teal-500 text-white flex items-center justify-center shadow-lg shadow-emerald-600/30 ring-4 ring-emerald-50 dark:ring-emerald-950/50 group-hover:scale-110 group-hover:shadow-emerald-600/40 transition-all">
+              <History className="w-6 h-6 sm:w-7 sm:h-7" />
+              {userTransactions.length > 0 && (
+                <span className="absolute -top-1 -right-1 px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-black shadow-xs ring-2 ring-white dark:ring-slate-900">
+                  {userTransactions.length}
+                </span>
               )}
-            </tbody>
-          </table>
+            </div>
+            <span className={`mt-2.5 text-xs sm:text-sm font-black ${textPrimary} group-hover:text-emerald-600 transition-colors`}>
+              লেনদেন ইতিহাস
+            </span>
+            <span className="text-[10px] text-slate-400 font-medium hidden sm:block mt-0.5">
+              সকল রসিদ ও হিসাব
+            </span>
+          </button>
+
+          {/* ২. সঞ্চয় জমা */}
+          <button
+            type="button"
+            onClick={() => setView('deposit')}
+            className="group flex flex-col items-center justify-center p-2 sm:p-4 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all active:scale-95 cursor-pointer"
+          >
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-amber-500 to-amber-400 text-slate-950 flex items-center justify-center shadow-lg shadow-amber-500/30 ring-4 ring-amber-50 dark:ring-amber-950/50 group-hover:scale-110 group-hover:shadow-amber-500/40 transition-all">
+              <Wallet className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+            <span className={`mt-2.5 text-xs sm:text-sm font-black ${textPrimary} group-hover:text-amber-600 transition-colors`}>
+              সঞ্চয় জমা
+            </span>
+            <span className="text-[10px] text-slate-400 font-medium hidden sm:block mt-0.5">
+              বিকাশ / নগদ / ব্যাংক
+            </span>
+          </button>
+
+          {/* ৩. এআই সহকারী */}
+          <button
+            type="button"
+            onClick={() => setIsChatOpen(true)}
+            className="group flex flex-col items-center justify-center p-2 sm:p-4 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-all active:scale-95 cursor-pointer"
+          >
+            <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-tr from-teal-500 to-emerald-400 text-white flex items-center justify-center shadow-lg shadow-teal-500/30 ring-4 ring-teal-50 dark:ring-teal-950/50 group-hover:scale-110 group-hover:shadow-teal-500/40 transition-all">
+              <Sparkles className="w-6 h-6 sm:w-7 sm:h-7" />
+            </div>
+            <span className={`mt-2.5 text-xs sm:text-sm font-black ${textPrimary} group-hover:text-teal-600 transition-colors`}>
+              এআই সহকারী
+            </span>
+            <span className="text-[10px] text-slate-400 font-medium hidden sm:block mt-0.5">
+              তাৎক্ষণিক সাহায্য
+            </span>
+          </button>
         </div>
       </div>
     </div>
   );
+};
 
   const renderAdminDashboard = () => {
     const regularMembers = allMembers.filter(m => m.role !== 'admin');
@@ -2593,31 +2944,40 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
       {showAddPaymentModal && (
         <div className="fixed inset-0 z-[70] flex items-center justify-center p-4 backdrop-blur-md bg-black/30">
           <div className="absolute inset-0" onClick={()=>setShowAddPaymentModal(null)}></div>
-          <form onSubmit={handleAddPayment} className={`${isDarkMode?'bg-slate-900':'bg-white'} p-10 rounded-[48px] shadow-2xl w-full max-w-lg relative animate-in zoom-in-95 duration-200`}>
-             <h3 className="text-3xl font-black text-emerald-600 mb-2 uppercase tracking-tight">পেমেন্ট রেকর্ড যোগ</h3>
-             <p className={`mb-10 font-bold ${textSecondary}`}>সদস্য: {showAddPaymentModal.member.name}</p>
-             <div className="space-y-6">
+          <form onSubmit={handleAddPayment} className={`${isDarkMode?'bg-slate-900':'bg-white'} p-8 sm:p-10 rounded-[36px] sm:rounded-[48px] shadow-2xl w-full max-w-lg relative animate-in zoom-in-95 duration-200 border border-slate-100 dark:border-slate-800`}>
+             <h3 className="text-2xl sm:text-3xl font-black text-emerald-600 mb-2 uppercase tracking-tight">পেমেন্ট রেকর্ড যোগ</h3>
+             <div className="flex flex-wrap items-center justify-between gap-2 mb-6 pb-3 border-b border-slate-100 dark:border-slate-800">
+               <p className={`font-bold ${textSecondary}`}>সদস্য: {showAddPaymentModal.member.name}</p>
+               <span className="text-xs font-black px-2.5 py-1 rounded-full bg-rose-50 dark:bg-rose-950/40 text-rose-600 border border-rose-200 dark:border-rose-800/60">
+                 বর্তমান বকেয়া: ৳{(showAddPaymentModal.member.totalDue || 0).toLocaleString()}
+               </span>
+             </div>
+             <div className="space-y-5">
+               <div className="p-3 rounded-2xl bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200/60 dark:border-emerald-800/40 text-emerald-800 dark:text-emerald-300 text-xs font-bold flex items-center gap-2">
+                 <CheckCircle size={16} className="text-emerald-600 shrink-0" />
+                 <span>টাকা জমা করার সাথে সাথে বকেয়া থেকে সমপরিমাণ টাকা অটো মাইনাস হবে।</span>
+               </div>
                <div className="grid grid-cols-2 gap-4">
                  <div className="col-span-1">
                    <label className={`block text-[10px] font-black uppercase mb-2 ${textSecondary}`}>তারিখ</label>
-                   <input name="date" type="date" required className={`w-full p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} defaultValue={new Date().toISOString().split('T')[0]} />
+                   <input name="date" type="date" required className={`w-full p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} defaultValue={new Date().toISOString().split('T')[0]} />
                  </div>
                  <div className="col-span-1">
                    <label className={`block text-[10px] font-black uppercase mb-2 ${textSecondary}`}>টাকার পরিমাণ (৳)</label>
-                   <input name="amount" type="number" required className={`w-full p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} placeholder="০০০" />
+                   <input name="amount" type="number" required min="1" className={`w-full p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} placeholder="০০০" />
                  </div>
                </div>
                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                  <div>
                    <label className={`block text-[10px] font-black uppercase mb-2 ${textSecondary}`}>রশিদ নং (Receipt No - ঐচ্ছিক)</label>
-                   <input name="receiptNo" className={`w-full p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} placeholder="যেমন: R-1025" />
+                   <input name="receiptNo" className={`w-full p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} placeholder="যেমন: R-1025" />
                  </div>
                  <div>
                    <label className={`block text-[10px] font-black uppercase mb-2 ${textSecondary}`}>বিবরণ</label>
-                   <input name="description" required className={`w-full p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} placeholder="যেমন: মে মাসের সঞ্চয়" />
+                   <input name="description" required className={`w-full p-3.5 sm:p-4 rounded-xl bg-slate-50 dark:bg-slate-800 border-none outline-none ${textPrimary}`} placeholder="যেমন: মে মাসের সঞ্চয়" />
                  </div>
                </div>
-               <button type="submit" className="w-full bg-emerald-600 text-white font-black py-5 rounded-3xl shadow-xl transition-all hover:bg-emerald-700 active:scale-95">জমা করুন</button>
+               <button type="submit" className="w-full bg-emerald-600 text-white font-black py-4 sm:py-5 rounded-3xl shadow-xl transition-all hover:bg-emerald-700 active:scale-95">জমা করুন</button>
              </div>
           </form>
         </div>
@@ -3880,6 +4240,138 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
         {renderNoticePanel()}
         <OfflineIndicator />
 
+        {/* Mobile Bottom Navigation Bar (Only visible on mobile & tablet, hidden on desktop lg+) */}
+        <nav
+          aria-label="মোবাইল ন্যাভিগেশন"
+          className={`lg:hidden fixed bottom-0 inset-x-0 z-40 ${
+            isDarkMode
+              ? 'bg-slate-900/95 border-slate-800 shadow-[0_-8px_30px_rgba(0,0,0,0.45)]'
+              : 'bg-white/95 border-slate-200/80 shadow-[0_-8px_30px_rgba(0,0,0,0.08)]'
+          } backdrop-blur-xl border-t pb-[env(safe-area-inset-bottom)]`}
+        >
+          <div className="grid grid-cols-4 items-center max-w-lg mx-auto px-2 py-1.5 font-kalpurush">
+            {/* ১. হোম */}
+            <button
+              type="button"
+              onClick={() => {
+                setView('dashboard');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-95 cursor-pointer ${
+                view === 'dashboard'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'
+              }`}
+            >
+              <div
+                className={`p-1.5 rounded-xl transition-all ${
+                  view === 'dashboard' ? 'bg-emerald-500/15 dark:bg-emerald-500/20' : ''
+                }`}
+              >
+                <Home size={20} strokeWidth={view === 'dashboard' ? 2.5 : 2} />
+              </div>
+              <span className={`text-[11px] mt-0.5 leading-none ${view === 'dashboard' ? 'font-black' : 'font-bold'}`}>
+                হোম
+              </span>
+            </button>
+
+            {/* ২. সঞ্চয় জমা / জমা অনুমোদন */}
+            <button
+              type="button"
+              onClick={() => {
+                setView(currentUser?.role === 'admin' ? 'admin-deposits' : 'deposit');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-95 cursor-pointer ${
+                view === 'deposit' || view === 'admin-deposits'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'
+              }`}
+            >
+              <div
+                className={`relative p-1.5 rounded-xl transition-all ${
+                  view === 'deposit' || view === 'admin-deposits' ? 'bg-emerald-500/15 dark:bg-emerald-500/20' : ''
+                }`}
+              >
+                <Wallet size={20} strokeWidth={view === 'deposit' || view === 'admin-deposits' ? 2.5 : 2} />
+                {currentUser?.role === 'admin' && allDepositRequests.filter(r => r.status === 'pending').length > 0 && (
+                  <span className="absolute -top-0.5 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-black flex items-center justify-center shadow-xs">
+                    {allDepositRequests.filter(r => r.status === 'pending').length}
+                  </span>
+                )}
+              </div>
+              <span
+                className={`text-[11px] mt-0.5 leading-none ${
+                  view === 'deposit' || view === 'admin-deposits' ? 'font-black' : 'font-bold'
+                }`}
+              >
+                {currentUser?.role === 'admin' ? 'রিকোয়েস্ট' : 'সঞ্চয় জমা'}
+              </span>
+            </button>
+
+            {/* ৩. নোটিশ */}
+            <button
+              type="button"
+              onClick={() => {
+                setView('notices');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-95 cursor-pointer ${
+                view === 'notices'
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'
+              }`}
+            >
+              <div
+                className={`relative p-1.5 rounded-xl transition-all ${
+                  view === 'notices' ? 'bg-emerald-500/15 dark:bg-emerald-500/20' : ''
+                }`}
+              >
+                <Bell size={20} strokeWidth={view === 'notices' ? 2.5 : 2} />
+                {allNotices.length > 0 && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white dark:ring-slate-900"></span>
+                )}
+              </div>
+              <span className={`text-[11px] mt-0.5 leading-none ${view === 'notices' ? 'font-black' : 'font-bold'}`}>
+                নোটিশ
+              </span>
+            </button>
+
+            {/* ৪. আরও মেনু (সাইডবার খুলবে) */}
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              className={`relative flex flex-col items-center justify-center py-1.5 px-1 rounded-2xl transition-all active:scale-95 cursor-pointer ${
+                isSidebarOpen || !['dashboard', 'deposit', 'admin-deposits', 'notices'].includes(view)
+                  ? 'text-emerald-600 dark:text-emerald-400'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'
+              }`}
+            >
+              <div
+                className={`relative p-1.5 rounded-xl transition-all ${
+                  isSidebarOpen || !['dashboard', 'deposit', 'admin-deposits', 'notices'].includes(view)
+                    ? 'bg-emerald-500/15 dark:bg-emerald-500/20'
+                    : ''
+                }`}
+              >
+                <LayoutGrid size={20} strokeWidth={isSidebarOpen ? 2.5 : 2} />
+                {activeUnvotedPollsCount > 0 && (
+                  <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-400 ring-2 ring-white dark:ring-slate-900 animate-pulse"></span>
+                )}
+              </div>
+              <span
+                className={`text-[11px] mt-0.5 leading-none ${
+                  isSidebarOpen || !['dashboard', 'deposit', 'admin-deposits', 'notices'].includes(view)
+                    ? 'font-black'
+                    : 'font-bold'
+                }`}
+              >
+                আরও মেনু
+              </span>
+            </button>
+          </div>
+        </nav>
+
         {isChatOpen && (
           <div className={`fixed bottom-6 right-6 z-[100] w-[calc(100%-3rem)] md:w-[420px] h-[650px] ${isDarkMode ? 'bg-slate-900' : 'bg-white'} border rounded-[48px] flex flex-col overflow-hidden shadow-2xl animate-in slide-in-from-bottom-12 duration-500`}>
             <div className="p-8 bg-emerald-600 text-white flex justify-between items-center shadow-lg">
@@ -3921,6 +4413,298 @@ _ধন্যবাদ, আল ইত্তেহাদ ফোরাম_`;
           receipt={selectedReceipt}
           onClose={() => setSelectedReceipt(null)}
         />
+      )}
+
+      {/* Digital Member ID Card & QR Modal */}
+      {showMemberIdCardModal && activeMember && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-4 backdrop-blur-md bg-black/50 overflow-y-auto font-kalpurush">
+          <div className="fixed inset-0" onClick={() => setShowMemberIdCardModal(false)}></div>
+          
+          <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 rounded-[32px] sm:rounded-[36px] shadow-2xl border border-slate-100 dark:border-slate-800 p-5 sm:p-7 overflow-hidden z-10 animate-in zoom-in-95 duration-200">
+            {/* Modal Header */}
+            <div className="flex items-center justify-between pb-4 border-b border-slate-100 dark:border-slate-800 mb-5">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-md">
+                  <BadgeCheck size={20} />
+                </div>
+                <div>
+                  <h3 className={`text-base sm:text-lg font-black ${textPrimary}`}>স্মার্ট মেম্বারশিপ ডিজিটাল আইডি কার্ড</h3>
+                  <p className="text-[11px] text-slate-400">আল ইত্তেহাদ ফোরাম অনুমোদিত পরিচয়পত্র</p>
+                </div>
+              </div>
+              <button 
+                onClick={() => setShowMemberIdCardModal(false)}
+                className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            {/* Virtual Smart Card Display */}
+            <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-emerald-900 to-teal-950 text-white p-5 sm:p-6 shadow-xl border-2 border-amber-400/30 mb-5">
+              <div className="absolute top-0 right-0 -mr-16 -mt-16 w-56 h-56 rounded-full bg-emerald-500/15 blur-2xl pointer-events-none"></div>
+              <div className="absolute bottom-0 left-0 -ml-16 -mb-16 w-56 h-56 rounded-full bg-amber-400/15 blur-2xl pointer-events-none"></div>
+              <div className="absolute inset-0 bg-[radial-gradient(#ffffff_1px,transparent_1px)] [background-size:16px_16px] opacity-[0.04] pointer-events-none"></div>
+
+              <div className="relative z-10 space-y-4">
+                {/* Card Top Branding */}
+                <div className="flex items-center justify-between gap-3 pb-3 border-b border-white/15">
+                  <div className="flex items-center gap-2">
+                    <div className="w-8 h-8 rounded-xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-md text-xs">
+                      AIF
+                    </div>
+                    <div>
+                      <div className="text-xs font-black tracking-wide text-white">আল ইত্তেহাদ ফোরাম</div>
+                      <div className="text-[9px] text-emerald-200/80 uppercase tracking-widest font-mono">DIGITAL MEMBER ID</div>
+                    </div>
+                  </div>
+                  <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-500/25 border border-emerald-400/40 text-[10px] font-black text-emerald-300">
+                    <ShieldCheck size={12} className="text-emerald-400" />
+                    <span>ভেরিফাইড</span>
+                  </div>
+                </div>
+
+                {/* Card Center: Photo, Info, and QR Code */}
+                <div className="flex items-center gap-4 sm:gap-5">
+                  <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl p-1 bg-gradient-to-tr from-amber-400 to-emerald-400 shrink-0 shadow-lg">
+                    <img src={activeMember.avatar} className="w-full h-full rounded-xl object-cover bg-slate-900" />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="text-[10px] text-amber-300 font-mono font-black uppercase tracking-wider">
+                      ID: {activeMember.id}
+                    </div>
+                    <div className="text-lg sm:text-xl font-black text-white truncate">
+                      {activeMember.name}
+                    </div>
+                    <div className="text-[11px] text-emerald-100/80 flex items-center gap-1">
+                      <Calendar size={12} className="text-emerald-400" />
+                      যোগদান: {activeMember.joiningDate}
+                    </div>
+                    {activeMember.phone && (
+                      <div className="text-[11px] text-emerald-100/80 flex items-center gap-1 font-mono">
+                        <Phone size={12} className="text-emerald-400" />
+                        {activeMember.phone}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Scannable Real QR code */}
+                  <div className="shrink-0 bg-white p-1.5 rounded-xl shadow-md border border-amber-300/40 text-center">
+                    <img
+                      src={`https://api.qrserver.com/v1/create-qr-code/?size=100x100&data=${encodeURIComponent(`AL-ITTEHAD-FORUM-MEMBER\nID: ${activeMember.id}\nName: ${activeMember.name}\nStatus: Verified Active Member`)}&bgcolor=ffffff&color=064e3b`}
+                      alt="Member QR"
+                      className="w-16 h-16 sm:w-18 sm:h-18 object-contain"
+                    />
+                    <span className="text-[8px] font-bold text-slate-700 block uppercase mt-0.5 tracking-tighter">স্ক্যান করুন</span>
+                  </div>
+                </div>
+
+                {/* Bottom Signature & EMV Chip strip */}
+                <div className="pt-2.5 border-t border-white/15 flex items-center justify-between text-[10px] text-emerald-200/90">
+                  <div className="flex items-center gap-1.5">
+                    <CreditCard size={13} className="text-amber-300" />
+                    <span className="font-mono tracking-wider">SMART CHIP ID SECURED</span>
+                  </div>
+                  <div className="text-right italic text-[9px] text-white/70">
+                    কর্তৃপক্ষ কর্তৃক অনুমোদিত ও সংরক্ষিত
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Quick Actions */}
+            <div className="flex flex-col sm:flex-row items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const cardDetails = `আল ইত্তেহাদ ফোরাম - ডিজিটাল মেম্বারশিপ কার্ড\nনাম: ${activeMember.name}\nসদস্য আইডি: ${activeMember.id}\nযোগদান: ${activeMember.joiningDate}\nমোবাইল: ${activeMember.phone || 'দেওয়া নেই'}\nস্ট্যাটাস: সক্রিয় সদস্য (ভেরিফাইড)`;
+                  navigator.clipboard.writeText(cardDetails);
+                  setCopiedMemberId(true);
+                  setTimeout(() => setCopiedMemberId(false), 2000);
+                }}
+                className="w-full sm:flex-1 py-3 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold text-xs flex items-center justify-center gap-2 transition-all active:scale-95"
+              >
+                {copiedMemberId ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
+                <span>{copiedMemberId ? 'কার্ড তথ্য কপি হয়েছে!' : 'কার্ডের তথ্য কপি করুন'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowMemberIdCardModal(false)}
+                className="w-full sm:w-auto py-3 px-6 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs transition-all active:scale-95 shadow-md"
+              >
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full Transaction History Modal */}
+      {showTransactionHistoryModal && activeMember && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center p-3 sm:p-5 backdrop-blur-md bg-black/60 overflow-y-auto font-kalpurush">
+          <div className="fixed inset-0" onClick={() => setShowTransactionHistoryModal(false)}></div>
+          
+          <div className="relative w-full max-w-4xl bg-white dark:bg-slate-900 rounded-[28px] sm:rounded-[36px] shadow-2xl border border-slate-200 dark:border-slate-800 p-5 sm:p-7 overflow-hidden z-10 animate-in zoom-in-95 duration-200 max-h-[92vh] flex flex-col">
+            {/* Modal Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 dark:border-slate-800 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="w-11 h-11 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-lg shadow-emerald-600/20">
+                  <History size={22} />
+                </div>
+                <div>
+                  <h3 className={`text-lg sm:text-xl font-black ${textPrimary} flex items-center gap-2`}>
+                    <span>আমার লেনদেন ইতিহাস</span>
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    সদস্য: <strong className="text-emerald-600">{activeMember.name}</strong> | আইডি: <span className="font-mono">{activeMember.id}</span>
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 text-xs font-black border border-emerald-200/60 dark:border-emerald-800/40">
+                  <span>মোট {userTransactions.length}টি লেনদেন</span>
+                </span>
+                <button 
+                  onClick={() => setShowTransactionHistoryModal(false)}
+                  className="p-2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition-colors cursor-pointer"
+                  title="বন্ধ করুন"
+                >
+                  <X size={20} />
+                </button>
+              </div>
+            </div>
+
+            {/* Quick Summary Banner inside Modal */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 my-4 shrink-0">
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <div className="text-[11px] text-slate-400 font-bold">মোট জমা পরিশোধ</div>
+                <div className="text-base sm:text-lg font-black text-emerald-600 dark:text-emerald-400 mt-0.5">
+                  ৳{userTransactions.filter(t => t.type === 'deposit').reduce((a, b) => a + (b.amount || 0), 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-100 dark:border-slate-800">
+                <div className="text-[11px] text-slate-400 font-bold">সর্বশেষ লেনদেন</div>
+                <div className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-200 mt-1 truncate">
+                  {userTransactions[0]?.date || 'কোনো রেকর্ড নেই'}
+                </div>
+              </div>
+              <div className="col-span-2 sm:col-span-1 p-3.5 rounded-2xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-100 dark:border-emerald-800/40">
+                <div className="text-[11px] text-emerald-700 dark:text-emerald-400 font-bold">ডিজিটাল রসিদ সুবিধা</div>
+                <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300 mt-1">
+                  প্রতিটি জমার মানি রিসিট ডাউনলোড ও হোয়াটসঅ্যাপে শেয়ারযোগ্য
+                </div>
+              </div>
+            </div>
+
+            {/* Search Input Filter */}
+            <div className="mb-3 shrink-0">
+              <input
+                type="text"
+                value={transactionSearchQuery}
+                onChange={(e) => setTransactionSearchQuery(e.target.value)}
+                placeholder="বিবরণ, রশিদ নং বা তারিখ লিখে খুঁজুন..."
+                className={`w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm outline-none focus:ring-2 focus:ring-emerald-500 ${textPrimary}`}
+              />
+            </div>
+
+            {/* Scrollable Transactions Table */}
+            <div className="overflow-y-auto flex-1 pr-1 border border-slate-100 dark:border-slate-800 rounded-2xl">
+              <table className="w-full text-left">
+                <thead className="sticky top-0 bg-slate-100/90 dark:bg-slate-800/90 backdrop-blur-md z-10">
+                  <tr className="border-b border-slate-200 dark:border-slate-700">
+                    <th className="py-3 px-4 text-[10px] uppercase font-black text-slate-400">তারিখ</th>
+                    <th className="py-3 px-4 text-[10px] uppercase font-black text-slate-400">বিবরণ ও রসিদ</th>
+                    <th className="py-3 px-4 text-[10px] uppercase font-black text-slate-400 text-right">পরিমাণ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800/60">
+                  {userTransactions
+                    .filter(t => {
+                      if (!transactionSearchQuery) return true;
+                      const q = transactionSearchQuery.toLowerCase();
+                      return (
+                        t.description?.toLowerCase().includes(q) ||
+                        t.date?.toLowerCase().includes(q) ||
+                        t.receiptNo?.toLowerCase().includes(q) ||
+                        String(t.amount).includes(q)
+                      );
+                    })
+                    .map(t => (
+                      <tr key={t.id} className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+                        <td className={`py-3.5 px-4 text-xs font-semibold whitespace-nowrap ${textSecondary}`}>
+                          {t.date}
+                        </td>
+                        <td className={`py-3.5 px-4 text-xs sm:text-sm font-bold ${textPrimary}`}>
+                          <div className="leading-snug">{t.description}</div>
+                          {t.type === 'deposit' && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                              {t.receiptNo && (
+                                <div className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded-md border border-emerald-200 dark:border-emerald-800/50">
+                                  <span>রশিদ নং:</span>
+                                  <span className="font-mono">{t.receiptNo}</span>
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openReceiptForTransaction(t)}
+                                className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-600 hover:text-emerald-700 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-400 dark:hover:bg-emerald-900/60 px-2.5 py-0.5 rounded-md border border-emerald-300 dark:border-emerald-700 transition-colors cursor-pointer"
+                                title="মানি রিসিট ডাউনলোড ও শেয়ার"
+                              >
+                                <FileText size={12} />
+                                <span>রসিদ প্রিভিউ</span>
+                              </button>
+                            </div>
+                          )}
+                        </td>
+                        <td className={`py-3.5 px-4 text-sm sm:text-base font-black text-right whitespace-nowrap ${t.type === 'deposit' ? 'text-emerald-600' : 'text-blue-600'}`}>
+                          ৳{t.amount.toLocaleString()}
+                        </td>
+                      </tr>
+                    ))}
+                  {userTransactions.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="py-12 text-center text-slate-400 font-bold">
+                        কোনো লেনদেন রেকর্ড পাওয়া যায়নি
+                      </td>
+                    </tr>
+                  )}
+                  {userTransactions.length > 0 && userTransactions.filter(t => {
+                    if (!transactionSearchQuery) return true;
+                    const q = transactionSearchQuery.toLowerCase();
+                    return (
+                      t.description?.toLowerCase().includes(q) ||
+                      t.date?.toLowerCase().includes(q) ||
+                      t.receiptNo?.toLowerCase().includes(q) ||
+                      String(t.amount).includes(q)
+                    );
+                  }).length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="py-8 text-center text-slate-400 font-bold">
+                        "{transactionSearchQuery}" সম্পর্কিত কোনো লেনদেন পাওয়া যায়নি
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="pt-4 mt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+                যেকোনো প্রয়োজনে ফোরাম এডমিনের সাথে যোগাযোগ করুন
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowTransactionHistoryModal(false)}
+                className="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold transition-all ml-auto cursor-pointer"
+              >
+                বন্ধ করুন
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
